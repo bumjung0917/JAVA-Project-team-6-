@@ -1,3 +1,5 @@
+package javaproject_06;
+
 import javax.swing.*;
 import javax.swing.table.*;
 import java.awt.*;
@@ -8,26 +10,96 @@ import java.util.*;
 import java.util.List;
 import java.util.concurrent.*;
 
-// 메모리 저장소. DB 붙일 때 여기 메서드들만 SQL로 교체하면 됨
+// 화면에 보여줄 데이터를 들고 있는 곳. 데이터는 전부 MySQL(Db.java)에서 읽어 온다 (샘플 데이터 없음)
 class Store {
-    static List<String> members = new CopyOnWriteArrayList<>(List.of("김민수", "이서연", "박지훈"));
+    static List<String> members = new CopyOnWriteArrayList<>();   // 팀원 이름들 (DB의 team_member에서 읽어 옴)
     static List<Task> tasks = new CopyOnWriteArrayList<>();
     static List<Event> events = new CopyOnWriteArrayList<>();
     static List<String> handovers = new CopyOnWriteArrayList<>();
     static List<Runnable> listeners = new ArrayList<>();
 
-    static {
-        LocalDate t = LocalDate.now();
-        tasks.add(new Task("기획서 작성", "김민수", t.plusDays(1)));
-        tasks.add(new Task("DB 설계", "이서연", t.plusDays(5)));
-        Task done = new Task("주제 선정", "박지훈", t.minusDays(2)); done.status = 2; tasks.add(done);
-        LocalDateTime n = LocalDateTime.now().plusMinutes(10).withSecond(0).withNano(0);
-        events.add(new Event("팀 회의", n.toLocalDate(), n.toLocalTime(), n.toLocalTime().plusHours(1), List.of("김민수", "이서연", "박지훈")));
-        Event pres = new Event("중간 발표", t.plusDays(3), LocalTime.of(14, 0), LocalTime.of(15, 0), List.of("김민수", "이서연", "박지훈"));
-        pres.alerts.addAll(List.of(3, 0)); events.add(pres);
+
+    // 화면에서 데이터를 바꾼 뒤 호출: DB 모드면 DB에 저장하고, 모든 화면을 새로고침
+    static void changed() {
+        if (dbOn && current != null) {
+            try { Db.save(current, members, tasks); }
+            catch (Exception e) { msg("DB에 저장하지 못했어요 (화면에는 반영됨)\n" + e.getMessage()); }
+        }
+        refreshViews();
+    }
+    static void refreshViews() { listeners.forEach(Runnable::run); }
+
+    // ===== DB 연동 (SQL은 Db.java에 있음) =====
+    static class Project {
+        int id; String name, description; LocalDate start, end;
+        public String toString() { return name; }
+    }
+    static List<Project> projects = new CopyOnWriteArrayList<>();
+    static Project current;      // 지금 선택된 프로젝트. members / tasks 는 이 프로젝트의 데이터
+    static boolean dbOn;         // DB 연결에 성공하면 true
+    static String dbError = "";
+    static Map<String, String> studentIds = new ConcurrentHashMap<>();   // 팀원 이름 → 학번 (team_member.student_id)
+    static Map<String, String> roles = new ConcurrentHashMap<>();        // 팀원 이름 → 역할 (team_member.member_role)
+
+    // 프로그램 시작할 때 한 번 호출 (Main.main)
+    static void connectDb() {
+        try {
+            List<Project> list = Db.loadProjects();
+            dbOn = true;
+            projects.addAll(list);
+            if (!projects.isEmpty()) selectProject(projects.get(0));
+        } catch (Exception e) {
+            dbOn = false;
+            dbError = e.getMessage() == null ? e.toString() : e.getMessage();
+        }
     }
 
-    static void changed() { listeners.forEach(Runnable::run); }
+    // 프로젝트를 바꾼다: 그 프로젝트의 팀원/업무를 DB에서 읽어 와서 화면에 보여줌
+    static void selectProject(Project p) {
+        try {
+            Db.loadInto(p);
+            current = p;
+            refreshViews();
+        } catch (Exception e) {
+            msg("프로젝트 데이터를 불러오지 못했어요\n" + e.getMessage());
+            refreshViews();
+        }
+    }
+
+    static void addProject(Project p) {
+        try {
+            if (dbOn) p.id = Db.insertProject(p);
+            projects.add(p);
+            selectProject(p);
+        } catch (Exception e) {
+            msg("프로젝트를 저장하지 못했어요\n" + e.getMessage());
+        }
+    }
+
+    // 프로젝트 삭제: 그 프로젝트의 업무/팀원도 DB에서 함께 지워짐
+    static void deleteProject(Project p) {
+        try {
+            if (dbOn) Db.deleteProject(p);
+            projects.remove(p);
+            members.clear(); tasks.clear(); studentIds.clear(); roles.clear();
+            current = null;
+            if (!projects.isEmpty()) selectProject(projects.get(0)); else refreshViews();
+        } catch (Exception e) {
+            msg("프로젝트를 삭제하지 못했어요\n" + e.getMessage());
+        }
+    }
+
+    // DB 모드인데 프로젝트가 아직 없으면 안내하고 false
+    static boolean ready() {
+        if (dbOn && current == null) { msg("먼저 프로젝트를 추가해 주세요 (프로젝트 화면의 '프로젝트 추가')"); return false; }
+        return true;
+    }
+
+    // 창이 뜬 뒤 한 번 호출: DB 연결 실패 / 프로젝트 없음 안내
+    static void startupNotice() {
+        if (!dbOn) msg("DB에 연결하지 못했어요. 화면에 표시할 데이터가 없습니다.\n\n이유: " + dbError);
+        else if (projects.isEmpty()) { msg("DB에 프로젝트가 아직 없어요. 첫 프로젝트를 추가해 주세요."); ProjectPanel.addProjectDialog(null); }
+    }
     static List<Event> on(LocalDate d) {
         List<Event> r = new ArrayList<>();
         for (Event e : events) if (e.date.equals(d)) r.add(e);
@@ -41,7 +113,7 @@ class Store {
 
     // ===== 데이터 모델 (나중에 DB 테이블로 바뀔 부분) =====
     static class Task {
-        String title, assignee; LocalDate due; int status; // 0 할 일, 1 진행 중, 2 완료
+        String title, assignee; LocalDate due; int status, id; // status: 0 할 일, 1 진행 중, 2 완료 / id: DB의 task_id (0이면 아직 DB에 없음)
         Task(String t, String a, LocalDate d) { title = t; assignee = a; due = d; }
         public String toString() { return title + " (" + assignee + ", ~" + due.getMonthValue() + "/" + due.getDayOfMonth() + ")"; }
     }
