@@ -1,3 +1,5 @@
+package javaproject_06;
+
 import javax.swing.*;
 import javax.swing.table.*;
 import java.awt.*;
@@ -58,8 +60,10 @@ public class Main extends JFrame {
             for (Object k : Collections.list(UIManager.getDefaults().keys()))
                 if (UIManager.get(k) instanceof Font) UIManager.put(k, new Font("맑은 고딕", Font.PLAIN, 14));
             for (String k : new String[]{"Panel", "CheckBox", "OptionPane"}) UIManager.put(k + ".background", Color.WHITE);
+            Store.connectDb();                  // DB 연결 (실패하면 임시 샘플 데이터로 실행)
             new Main().setVisible(true);
             Store.Notifier.start();
+            Store.startupNotice();              // DB 연결 실패 / 프로젝트 없음 안내
         });
     }
 
@@ -110,7 +114,21 @@ public class Main extends JFrame {
             Store.listeners.add(this::refresh); refresh();
         }
         void refresh() {
-            StringBuilder s = new StringBuilder("■ 마감 임박 업무\n");
+            StringBuilder s = new StringBuilder();
+            if (Store.current != null) {   // DB에서 읽어 온 프로젝트 정보를 맨 위에 자동 표시
+                long done = Store.tasks.stream().filter(t -> t.status == 2).count();
+                s.append("■ 프로젝트 정보\n  · 이름: ").append(Store.current.name).append("\n");
+                if (Store.current.description != null && !Store.current.description.isBlank())
+                    s.append("  · 설명: ").append(Store.current.description).append("\n");
+                s.append("  · 기간: ").append(Store.current.start).append(" ~ ").append(Store.current.end);
+                if (Store.current.end != null) {
+                    long left = Store.current.end.toEpochDay() - LocalDate.now().toEpochDay();
+                    s.append(left >= 0 ? "  (" + Store.Event.dday(left) + ")" : "  (종료)");
+                }
+                s.append("\n  · 팀원: ").append(String.join(", ", Store.members)).append("\n");
+                s.append("  · 업무 진행: ").append(done).append("/").append(Store.tasks.size()).append(" 완료\n\n");
+            }
+            s.append("■ 마감 임박 업무\n");
             Store.tasks.stream().filter(t -> t.status != 2).sorted(Comparator.comparing(t -> t.due)).limit(5)
                     .forEach(t -> s.append("  · ").append(t).append("\n"));
             s.append("\n■ 오늘 일정\n");
@@ -153,8 +171,8 @@ public class Main extends JFrame {
             }.execute();
         }
 
-        // TODO: 여기에 LLM API 호출을 넣으면 됨 (Store의 업무/일정 데이터를 프롬프트에 같이 넣기)
-        String reply(String q) { return "아직 LLM API가 연결되지 않았어요. 연결되면 여기에 답변이 표시돼요.\n(받은 질문: " + q + ")"; }
+        // LLM 연결 완료: 팀 데이터(Store)를 같이 보내서 답변을 받는다 (AiAssistant.java 참고)
+        String reply(String q) { return AiAssistant.answer(q); }
 
         void bubble(String text, boolean mine) {
             String html = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\n", "<br>");
