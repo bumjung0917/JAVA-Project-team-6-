@@ -26,15 +26,16 @@
 ## 파일 구조
 
 src/javaproject_06/
-── Main.java            # 메인 프레임, 홈 화면, 챗봇 화면
-── Store.java           # 화면용 데이터 보관, 공통 UI, 알림(Notifier)
-── ProjectPanel.java    # 칸반 보드 + 인수인계 + 프로젝트 관리
-── TeamPanel.java       # 팀원 관리 + 주간 일정표
-── CalendarPanel.java   # 연간/월간 캘린더 + 일정 추가·삭제
-── AiAssistant.java     # 팀 데이터를 붙여 LLM에 질문
-── LlmClient.java       # LLM API 호출 (HTTP, JSON 직접 처리)
-── DBConnection.java    # MySQL 연결
-── DB.java              # SQL 읽기/쓰기 (project, team_member, task)
+
+── Main.java            # 메인 프레임, 홈 화면, 챗봇 화면 
+── Store.java           # 화면용 데이터 보관, 공통 UI, 알림(Notifier) 
+── ProjectPanel.java    # 칸반 보드 + 인수인계 + 프로젝트 관리 
+── TeamPanel.java       # 팀원 관리 + 주간 일정표 
+── CalendarPanel.java   # 연간/월간 캘린더 + 일정 추가·삭제 
+── AiAssistant.java     # 팀 데이터를 붙여 LLM에 질문 
+── LlmClient.java       # LLM API 호출 (HTTP, JSON 직접 처리) 
+── DBConnection.java    # MySQL 연결 
+── DB.java              # SQL 읽기/쓰기 (project, team_member, task) 
 ​
 
 ## 실행 방법
