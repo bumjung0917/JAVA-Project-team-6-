@@ -141,6 +141,92 @@ class Db {
      *  - 지운 업무를 먼저 삭제하고
      *  - task_order 는 "그 팀원의 다음 번호"로 넣고, 담당자가 바뀐 경우에만 새로 매긴다.
      */
+    
+ // 팀원 정보 수정
+    static void updateMember(int projectId, String oldName,
+                             String newName, String studentId,
+                             String role) throws SQLException {
+
+        String sql = "UPDATE team_member "
+                   + "SET member_name = ?, student_id = ?, member_role = ? "
+                   + "WHERE project_id = ? AND member_name = ?";
+
+        try (Connection c = DBConnection.getConnection();
+             PreparedStatement ps = c.prepareStatement(sql)) {
+
+            ps.setString(1, newName);
+            ps.setString(2, studentId);
+            ps.setString(3, role);
+            ps.setInt(4, projectId);
+            ps.setString(5, oldName);
+
+            ps.executeUpdate();
+        }
+    }
+
+   
+    // 팀원 삭제 및 해당 팀원의 업무 미지정 처리
+    static void deleteMember(int projectId, String name) throws SQLException {
+
+        try (Connection c = DBConnection.getConnection()) {
+            c.setAutoCommit(false);
+
+            try {
+                int memberId = -1;
+
+                // 1. 삭제할 팀원의 member_id 조회
+                String findSql =
+                    "SELECT member_id FROM team_member "
+                  + "WHERE project_id = ? AND member_name = ?";
+
+                try (PreparedStatement ps = c.prepareStatement(findSql)) {
+                    ps.setInt(1, projectId);
+                    ps.setString(2, name);
+
+                    try (ResultSet rs = ps.executeQuery()) {
+                        if (rs.next()) {
+                            memberId = rs.getInt("member_id");
+                        }
+                    }
+                }
+
+                if (memberId == -1) {
+                    throw new SQLException("삭제할 팀원을 찾을 수 없습니다.");
+                }
+
+                // 2. 해당 팀원에게 배정된 업무를 미지정으로 변경
+                String taskSql =
+                    "UPDATE task SET assigned_member_id = NULL, task_order = NULL "
+                  + "WHERE project_id = ? AND assigned_member_id = ?";
+
+                try (PreparedStatement ps = c.prepareStatement(taskSql)) {
+                    ps.setInt(1, projectId);
+                    ps.setInt(2, memberId);
+                    ps.executeUpdate();
+                }
+
+                // 3. 팀원 삭제
+                String memberSql =
+                    "DELETE FROM team_member "
+                  + "WHERE project_id = ? AND member_id = ?";
+
+                try (PreparedStatement ps = c.prepareStatement(memberSql)) {
+                    ps.setInt(1, projectId);
+                    ps.setInt(2, memberId);
+
+                    if (ps.executeUpdate() == 0) {
+                        throw new SQLException("팀원 삭제에 실패했습니다.");
+                    }
+                }
+
+                c.commit();
+
+            } catch (SQLException | RuntimeException e) {
+                c.rollback();
+                throw e;
+            }
+        }
+    }
     static void save(Store.Project p, List<String> members, List<Store.Task> tasks) throws SQLException {
         Map<String, Integer> newMembers = new HashMap<>();
         Map<String, String> newStudentIds = new HashMap<>();
