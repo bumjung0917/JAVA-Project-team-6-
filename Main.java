@@ -13,7 +13,7 @@ import java.util.concurrent.*;
 // ===== 메인 프레임 =====
 public class Main extends JFrame {
     CardLayout cl = new CardLayout(); JPanel center = new JPanel(cl);
-    String[] names = {"홈", "챗봇", "프로젝트", "팀원", "캘린더"};
+    String[] names = {"홈", "챗봇", "프로젝트", "진행률", "팀원", "캘린더"};
     SideButton[] navs = new SideButton[names.length];
 
     Main() {
@@ -21,7 +21,7 @@ public class Main extends JFrame {
         setDefaultCloseOperation(EXIT_ON_CLOSE); setSize(1100, 720); setLocationRelativeTo(null);
         ChatbotPanel bot = new ChatbotPanel();
         HomePanel home = new HomePanel(q -> { select(1); bot.ask(q); });
-        JPanel[] pages = {home, bot, new ProjectPanel(), new TeamPanel(), new CalendarPanel()};
+        JPanel[] pages = {home, bot, new ProjectPanel(), new ProgressPanel(), new TeamPanel(), new CalendarPanel()};
 
         JPanel side = new JPanel(); side.setLayout(new BoxLayout(side, BoxLayout.Y_AXIS));
         side.setBackground(Store.UI.DARK); side.setPreferredSize(new Dimension(200, 0));
@@ -126,7 +126,7 @@ public class Main extends JFrame {
                     s.append(left >= 0 ? "  (" + Store.Event.dday(left) + ")" : "  (종료)");
                 }
                 s.append("\n  · 팀원: ").append(String.join(", ", Store.members)).append("\n");
-                s.append("  · 업무 진행: ").append(done).append("/").append(Store.tasks.size()).append(" 완료\n\n");
+                s.append("  · 업무 진행: ").append(done).append("/").append(Store.tasks.size()).append(" 완료 (").append(Store.percent(done, Store.tasks.size())).append("%)\n\n");
             }
             s.append("■ 마감 임박 업무\n");
             Store.tasks.stream().filter(t -> t.status != 2).sorted(Comparator.comparing(t -> t.due)).limit(5)
@@ -207,6 +207,118 @@ public class Main extends JFrame {
             p.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(1, 0, 0, 0, Store.UI.LINE), BorderFactory.createEmptyBorder(14, 20, 14, 20)));
             p.add(lb, BorderLayout.WEST); p.add(f, BorderLayout.CENTER); p.add(Store.btn("질문", go), BorderLayout.EAST);
             return p;
+        }
+    }
+
+    // ===== 진행률 (프로젝트 전체 + 팀원별 완료 비율) =====
+    static class ProgressPanel extends JPanel {
+        JPanel summary = new JPanel(new BorderLayout(0, 8));
+        JPanel rows = new JPanel();
+
+        ProgressPanel() {
+            setLayout(new BorderLayout(0, 12));
+            setBorder(BorderFactory.createEmptyBorder(16, 20, 16, 20));
+            rows.setLayout(new BoxLayout(rows, BoxLayout.Y_AXIS));
+            summary.setBorder(card());
+
+            JPanel membersCard = new JPanel(new BorderLayout(0, 8));
+            membersCard.setBorder(card());
+            JLabel mh = new JLabel("팀원별 진행률");
+            mh.setFont(mh.getFont().deriveFont(Font.BOLD, 16f));
+            JPanel wrap = new JPanel(new BorderLayout());
+            wrap.add(rows, BorderLayout.NORTH);
+            JScrollPane sp = new JScrollPane(wrap);
+            sp.setBorder(null);
+            membersCard.add(mh, BorderLayout.NORTH);
+            membersCard.add(sp, BorderLayout.CENTER);
+
+            add(summary, BorderLayout.NORTH);
+            add(membersCard, BorderLayout.CENTER);
+            Store.listeners.add(this::refresh);
+            refresh();
+        }
+
+        static javax.swing.border.Border card() {
+            return BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(Store.UI.LINE),
+                    BorderFactory.createEmptyBorder(16, 20, 16, 20));
+        }
+
+        // 담당자 이름 (비어 있으면 "(미지정)")
+        static String owner(Store.Task t) { return t.assignee == null || t.assignee.isBlank() ? "(미지정)" : t.assignee; }
+
+        void refresh() {
+            LocalDate today = LocalDate.now();
+            long total = Store.tasks.size();
+            long done = Store.tasks.stream().filter(t -> t.status == 2).count();
+            long doing = Store.tasks.stream().filter(t -> t.status == 1).count();
+            long late = Store.tasks.stream().filter(t -> t.status != 2 && t.due.isBefore(today)).count();
+            int pct = Store.percent(done, total);
+
+            // --- 전체 진행률 ---
+            summary.removeAll();
+            JLabel head = new JLabel(Store.current == null ? "전체 진행률" : Store.current.name + " · 전체 진행률");
+            head.setFont(head.getFont().deriveFont(Font.BOLD, 16f));
+            JLabel big = new JLabel(pct + "%");
+            big.setFont(big.getFont().deriveFont(Font.BOLD, 30f));
+            big.setForeground(Store.UI.PRIMARY);
+            JPanel top = new JPanel(new BorderLayout());
+            top.add(head, BorderLayout.WEST);
+            top.add(big, BorderLayout.EAST);
+            JLabel info = new JLabel(total == 0 ? "아직 등록된 업무가 없어요"
+                    : "완료 " + done + " / 전체 " + total + "    (진행 중 " + doing + ", 지연 " + late + ")");
+            summary.add(top, BorderLayout.NORTH);
+            summary.add(new Bar(pct / 100.0, 18), BorderLayout.CENTER);
+            summary.add(info, BorderLayout.SOUTH);
+
+            // --- 팀원별 진행률 ---
+            rows.removeAll();
+            List<String> names = new ArrayList<>(Store.members);
+            for (Store.Task t : Store.tasks) if (!names.contains(owner(t))) names.add(owner(t));   // 팀원 목록에 없는 담당자도 표시
+            if (names.isEmpty()) rows.add(new JLabel("팀원이 없어요"));
+            for (String n : names) rows.add(memberRow(n));
+
+            revalidate();
+            repaint();
+        }
+
+        JPanel memberRow(String name) {
+            long mine = Store.tasks.stream().filter(t -> name.equals(owner(t))).count();
+            long done = Store.tasks.stream().filter(t -> name.equals(owner(t)) && t.status == 2).count();
+            int pct = Store.percent(done, mine);
+            String role = Store.roles.get(name);
+
+            JLabel nm = new JLabel(role == null ? name
+                    : "<html>" + name + " <font color='gray'>" + role + "</font></html>");
+            nm.setPreferredSize(new Dimension(150, 24));
+            JLabel cnt = new JLabel(mine == 0 ? "업무 없음" : done + "/" + mine + " · " + pct + "%", SwingConstants.RIGHT);
+            cnt.setPreferredSize(new Dimension(110, 24));
+
+            JPanel r = new JPanel(new BorderLayout(12, 0));
+            r.setBorder(BorderFactory.createEmptyBorder(8, 0, 8, 0));
+            r.setMaximumSize(new Dimension(Integer.MAX_VALUE, 44));
+            r.add(nm, BorderLayout.WEST);
+            r.add(new Bar(pct / 100.0, 14), BorderLayout.CENTER);
+            r.add(cnt, BorderLayout.EAST);
+            return r;
+        }
+
+        // 둥근 진행바 (100%면 초록색)
+        static class Bar extends JComponent {
+            final double ratio; final int h;
+            Bar(double ratio, int h) { this.ratio = ratio; this.h = h; setPreferredSize(new Dimension(200, h + 4)); }
+            protected void paintComponent(Graphics g0) {
+                Graphics2D g = (Graphics2D) g0.create();
+                g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                int w = getWidth(), y = (getHeight() - h) / 2;
+                g.setColor(new Color(228, 230, 244));
+                g.fillRoundRect(0, y, w, h, h, h);
+                int fw = (int) Math.round(w * ratio);
+                if (fw > 0) {
+                    g.setColor(ratio >= 1 ? new Color(46, 160, 67) : Store.UI.PRIMARY);
+                    g.fillRoundRect(0, y, Math.max(fw, h), h, h, h);
+                }
+                g.dispose();
+            }
         }
     }
 }
