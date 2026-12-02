@@ -1,4 +1,4 @@
-# 팀프로젝트 협업 도구 (Team Project Collaboration Tool)
+# 팀 프로젝트 협업 도구 (Team Project Collaboration Tool)
 
 대학생 팀 프로젝트를 위한 **업무 분담·일정 관리 데스크톱 앱**입니다. 칸반 보드로 업무를 나누고, 캘린더와 D-day 알림으로 일정을 관리하며, 팀 데이터를 읽는 **AI 챗봇**에게 프로젝트 관련 질문을 할 수 있습니다.
 
