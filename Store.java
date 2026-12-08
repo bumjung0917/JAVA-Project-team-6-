@@ -110,12 +110,30 @@ class Store {
     static JButton danger(String s, ActionListener a) { return new Store.UI.RoundButton(s, a, Store.UI.DANGER, Store.UI.DANGER_H, Color.WHITE, null); }
     static JButton cell(String s, ActionListener a) { return new Store.UI.RoundButton(s, a, Color.WHITE, Store.UI.TODAY, Store.UI.TEXT, Store.UI.LINE); }
     static void msg(String s) { JOptionPane.showMessageDialog(null, s); }
+    
+ // 업무 완료 비율 계산
+    static int percent(long done, long total) {
+        if (total == 0) return 0;
+        return (int) (done * 100 / total);
+    }
 
     // ===== 데이터 모델 (나중에 DB 테이블로 바뀔 부분) =====
     static class Task {
-        String title, assignee; LocalDate due; int status, id; // status: 0 할 일, 1 진행 중, 2 완료 / id: DB의 task_id (0이면 아직 DB에 없음)
-        Task(String t, String a, LocalDate d) { title = t; assignee = a; due = d; }
-        public String toString() { return title + " (" + assignee + ", ~" + due.getMonthValue() + "/" + due.getDayOfMonth() + ")"; }
+        String title, assignee; LocalDate due; int status, id;
+
+        // 업무별 채팅 기록
+        List<String> chat = new CopyOnWriteArrayList<>();
+
+        Task(String t, String a, LocalDate d) {
+            title = t;
+            assignee = a;
+            due = d;
+        }
+
+        public String toString() {
+            return title + " (" + assignee + ", ~"
+                + due.getMonthValue() + "/" + due.getDayOfMonth() + ")";
+        }
     }
 
     static class Event {
