@@ -16,9 +16,10 @@ class ProjectPanel extends JPanel {
     @SuppressWarnings("unchecked") JList<Store.Task>[] l = new JList[3];
     JComboBox<Store.Project> projectBox = new JComboBox<>();   // 프로젝트 선택 (DB 연결 시)
     boolean updating;
+    CardLayout cards = new CardLayout(); JPanel chatPage = new JPanel(new BorderLayout());   // 칸반 ↔ 채팅 화면 전환
 
     ProjectPanel() {
-        setLayout(new BorderLayout(0, 8)); setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
+        setLayout(cards); setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
         JPanel board = new JPanel(new GridLayout(1, 3, 10, 0));
         String[] cols = {"할 일", "진행 중", "완료"};
         for (int i = 0; i < 3; i++) {
@@ -27,6 +28,13 @@ class ProjectPanel extends JPanel {
             l[i].addListSelectionListener(e -> {
                 if (!e.getValueIsAdjusting() && l[n].getSelectedValue() != null)
                     for (int j = 0; j < 3; j++) if (j != n) l[j].clearSelection();
+            });
+            l[i].addMouseListener(new MouseAdapter() {   // 카드 더블클릭 → 채팅 화면
+                public void mouseClicked(MouseEvent e) {
+                    if (e.getClickCount() != 2) return;
+                    int idx = l[n].locationToIndex(e.getPoint());
+                    if (idx >= 0 && l[n].getCellBounds(idx, idx).contains(e.getPoint())) openChat(m[n].get(idx));
+                }
             });
             JScrollPane sp = new JScrollPane(l[i]); sp.setBorder(BorderFactory.createTitledBorder(cols[i])); board.add(sp);
         }
@@ -38,7 +46,9 @@ class ProjectPanel extends JPanel {
         bar.add(Store.danger("삭제", e -> { Store.Task t = sel(); if (t != null) { Store.tasks.remove(t); Store.changed(); } }));
         JPanel top = new JPanel(new BorderLayout());
         top.add(projectBar(), BorderLayout.NORTH); top.add(bar, BorderLayout.CENTER);
-        add(top, BorderLayout.NORTH); add(board, BorderLayout.CENTER);
+        JPanel main = new JPanel(new BorderLayout(0, 8));
+        main.add(top, BorderLayout.NORTH); main.add(board, BorderLayout.CENTER);
+        add(main, "board"); add(chatPage, "chat");
         Store.listeners.add(this::refresh); refresh();
     }
 
@@ -128,5 +138,105 @@ class ProjectPanel extends JPanel {
         Store.handovers.add(LocalDate.now() + " [" + t.title + "] " + t.assignee + " → " + nt
                 + (note.getText().isBlank() ? "" : " | " + note.getText().trim().replace("\n", " ")));
         t.assignee = nt; Store.changed();
+    }
+
+ // 업무 카드 채팅 화면
+    void openChat(Store.Task t) {
+        boolean done = t.status == 2;
+        chatPage.removeAll();
+
+        // 저장된 채팅 기록 불러오기
+        t.chat.clear();
+        t.chat.addAll(ChatFileManager.loadChat(t.id));
+
+        JTextArea log = new JTextArea();
+        log.setEditable(false);
+        log.setLineWrap(true);
+        log.setWrapStyleWord(true);
+        log.setMargin(new Insets(10, 10, 10, 10));
+        log.setText(String.join("\n", t.chat));
+
+        JComboBox<String> who = new JComboBox<>(Store.members.toArray(new String[0]));
+        who.setSelectedItem(t.assignee);
+
+        JTextField in = new JTextField();
+
+        ActionListener send = e -> {
+            String s = in.getText().trim();
+            if (s.isEmpty()) return;
+
+            String line = who.getSelectedItem() + ": " + s;
+
+            t.chat.add(line);
+            ChatFileManager.saveChat(t.id, line);
+
+            log.append((log.getText().isEmpty() ? "" : "\n") + line);
+            in.setText("");
+        };
+
+        in.addActionListener(send);
+        JButton sendBtn = Store.btn("전송", send);
+
+        // 상단 영역
+        JPanel head = new JPanel(new BorderLayout(10, 0));
+        head.setBorder(BorderFactory.createEmptyBorder(0, 0, 8, 0));
+
+        JLabel title = new JLabel(t.title + "  (담당: " + t.assignee + ")");
+        title.setFont(title.getFont().deriveFont(Font.BOLD, 16f));
+
+        head.add(Store.cell("◀ 돌아가기", e -> cards.show(this, "board")), BorderLayout.WEST);
+        head.add(title, BorderLayout.CENTER);
+
+        JPanel bar;
+
+        if (done) {
+            // 완료된 업무 안내 영역
+            JPanel notice = new JPanel(new BorderLayout(8, 0));
+            notice.setBackground(new Color(255, 240, 240));
+            notice.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(new Color(239, 180, 180)),
+                BorderFactory.createEmptyBorder(12, 15, 12, 15)
+            ));
+
+            JLabel lock = new JLabel("🔒");
+            lock.setFont(lock.getFont().deriveFont(20f));
+
+            JLabel message = new JLabel(
+                "<html><b>완료된 업무입니다.</b><br>" +
+                "채팅 기록만 확인할 수 있으며 새로운 메시지는 보낼 수 없습니다.</html>"
+            );
+            message.setForeground(new Color(180, 50, 50));
+
+            notice.add(lock, BorderLayout.WEST);
+            notice.add(message, BorderLayout.CENTER);
+
+            bar = new JPanel(new BorderLayout());
+            bar.add(notice, BorderLayout.CENTER);
+
+            JLabel status = new JLabel("  ✓ 완료");
+            status.setForeground(new Color(180, 50, 50));
+            status.setFont(status.getFont().deriveFont(Font.BOLD, 14f));
+            head.add(status, BorderLayout.EAST);
+
+        } else {
+            // 진행 중인 업무 채팅 입력 영역
+            bar = new JPanel(new BorderLayout(6, 0));
+            bar.setBorder(BorderFactory.createEmptyBorder(8, 0, 0, 0));
+
+            bar.add(who, BorderLayout.WEST);
+            bar.add(in, BorderLayout.CENTER);
+            bar.add(sendBtn, BorderLayout.EAST);
+        }
+
+        chatPage.add(head, BorderLayout.NORTH);
+        chatPage.add(new JScrollPane(log), BorderLayout.CENTER);
+        chatPage.add(bar, BorderLayout.SOUTH);
+
+        chatPage.revalidate();
+        chatPage.repaint();
+
+        cards.show(this, "chat");
+
+        if (!done) in.requestFocusInWindow();
     }
 }
