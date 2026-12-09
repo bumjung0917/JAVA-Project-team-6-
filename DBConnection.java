@@ -1,33 +1,78 @@
 package javaproject_06;
 
-import java.sql.Connection;
-import java.sql.DriverManager;
-import java.sql.SQLException;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.List;
 
-/**
- * MySQL 연결을 만들어 주는 클래스.
- * 비밀번호는 코드에 쓰지 않고 환경변수 DB_PASSWORD 에서 읽는다.
- *
- * 사용법:
- *   try (Connection conn = DBConnection.getConnection()) { ... }
- */
-public class DBConnection {
+public class ChatFileManager {
 
-    // 접속 주소 (DB 이름이 team_project 가 아니면 아래 주소의 이름만 바꾸세요)
-    private static final String URL =
-            "jdbc:mysql://localhost:3306/team_project"
-          + "?serverTimezone=Asia/Seoul&characterEncoding=UTF-8"
-          + "&useSSL=false&allowPublicKeyRetrieval=true"
-          + "&connectTimeout=3000&socketTimeout=15000";   // DB가 꺼져 있어도 3초 안에 포기
+    // 채팅 기록 저장 폴더
+    private static final String CHAT_FOLDER = "chat";
 
-    private static final String USER = "root";
+    // 업무 카드별 채팅 저장
+    public static void saveChat(int taskId, String message) {
 
-    public static Connection getConnection() throws SQLException {
-        String password = System.getenv("DB_PASSWORD");
-        if (password == null) {
-            throw new IllegalStateException(
-                "환경변수 DB_PASSWORD가 설정되지 않았습니다. (Run Configurations → Environment에서 추가)");
+        try {
+            Path folder = Paths.get(CHAT_FOLDER);
+            Files.createDirectories(folder);
+
+            Path file = folder.resolve("task_" + taskId + ".txt");
+
+            // 한글 및 줄바꿈이 포함된 메시지도 안전하게 저장
+            String encoded = Base64.getEncoder().encodeToString(
+                message.getBytes(StandardCharsets.UTF_8)
+            );
+
+            Files.write(
+                file,
+                (encoded + System.lineSeparator()).getBytes(StandardCharsets.UTF_8),
+                StandardOpenOption.CREATE,
+                StandardOpenOption.APPEND
+            );
+
+        } catch (IOException e) {
+            e.printStackTrace();
         }
-        return DriverManager.getConnection(URL, USER, password);
+    }
+
+    // 업무 카드별 채팅 기록 불러오기
+    public static List<String> loadChat(int taskId) {
+
+        List<String> messages = new ArrayList<>();
+
+        Path file = Paths.get(
+            CHAT_FOLDER,
+            "task_" + taskId + ".txt"
+        );
+
+        if (!Files.exists(file)) {
+            return messages;
+        }
+
+        try {
+            List<String> lines = Files.readAllLines(
+                file,
+                StandardCharsets.UTF_8
+            );
+
+            for (String line : lines) {
+                if (!line.trim().isEmpty()) {
+                    String decoded = new String(
+                        Base64.getDecoder().decode(line),
+                        StandardCharsets.UTF_8
+                    );
+
+                    messages.add(decoded);
+                }
+            }
+
+        } catch (IOException | IllegalArgumentException e) {
+            e.printStackTrace();
+        }
+
+        return messages;
     }
 }
