@@ -10,268 +10,879 @@ import java.util.*;
 import java.util.List;
 import java.util.concurrent.*;
 
-// 화면에 보여줄 데이터를 들고 있는 곳. 데이터는 전부 MySQL(Db.java)에서 읽어 온다 (샘플 데이터 없음)
-class Store {
-    static List<String> members = new CopyOnWriteArrayList<>();   // 팀원 이름들 (DB의 team_member에서 읽어 옴)
-    static List<Task> tasks = new CopyOnWriteArrayList<>();
-    static List<Event> events = new CopyOnWriteArrayList<>();
-    static List<String> handovers = new CopyOnWriteArrayList<>();
-    static List<Runnable> listeners = new ArrayList<>();
+// ===== 메인 프레임 =====
+public class Main extends JFrame {
+    CardLayout cl = new CardLayout();
+    JPanel center = new JPanel(cl);
+    String[] names = {"홈", "챗봇", "프로젝트", "진행률", "팀원", "캘린더"};
+    SideButton[] navs = new SideButton[names.length];
 
+    Main() {
+        super("팀플 협업");
+        setDefaultCloseOperation(EXIT_ON_CLOSE);
+        setSize(1100, 720);
+        setLocationRelativeTo(null);
 
-    // 화면에서 데이터를 바꾼 뒤 호출: DB 모드면 DB에 저장하고, 모든 화면을 새로고침
-    static void changed() {
-        if (dbOn && current != null) {
-            try { Db.save(current, members, tasks); }
-            catch (Exception e) { msg("DB에 저장하지 못했어요 (화면에는 반영됨)\n" + e.getMessage()); }
-        }
-        refreshViews();
-    }
-    static void refreshViews() { listeners.forEach(Runnable::run); }
+        ChatbotPanel bot = new ChatbotPanel();
+        HomePanel home = new HomePanel();
 
-    // ===== DB 연동 (SQL은 Db.java에 있음) =====
-    static class Project {
-        int id; String name, description; LocalDate start, end;
-        public String toString() { return name; }
-    }
-    static List<Project> projects = new CopyOnWriteArrayList<>();
-    static Project current;      // 지금 선택된 프로젝트. members / tasks 는 이 프로젝트의 데이터
-    static boolean dbOn;         // DB 연결에 성공하면 true
-    static String dbError = "";
-    static Map<String, String> studentIds = new ConcurrentHashMap<>();   // 팀원 이름 → 학번 (team_member.student_id)
-    static Map<String, String> roles = new ConcurrentHashMap<>();        // 팀원 이름 → 역할 (team_member.member_role)
+        JPanel[] pages = {
+                home,
+                bot,
+                new ProjectPanel(),
+                new ProgressPanel(),
+                new TeamPanel(),
+                new CalendarPanel()
+        };
 
-    // 프로그램 시작할 때 한 번 호출 (Main.main)
-    static void connectDb() {
-        try {
-            List<Project> list = Db.loadProjects();
-            dbOn = true;
-            projects.addAll(list);
-            if (!projects.isEmpty()) selectProject(projects.get(0));
-        } catch (Exception e) {
-            dbOn = false;
-            dbError = e.getMessage() == null ? e.toString() : e.getMessage();
-        }
-    }
+        JPanel side = new JPanel();
+        side.setLayout(new BoxLayout(side, BoxLayout.Y_AXIS));
+        side.setBackground(Store.UI.DARK);
+        side.setPreferredSize(new Dimension(200, 0));
 
-    // 프로젝트를 바꾼다: 그 프로젝트의 팀원/업무를 DB에서 읽어 와서 화면에 보여줌
-    static void selectProject(Project p) {
-        try {
-            Db.loadInto(p);
-            current = p;
-            refreshViews();
-        } catch (Exception e) {
-            msg("프로젝트 데이터를 불러오지 못했어요\n" + e.getMessage());
-            refreshViews();
-        }
-    }
+        JPanel back = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        back.setBackground(Store.UI.DARK);
+        back.setBorder(BorderFactory.createEmptyBorder(40, 36, 50, 0));
+        back.add(new BackIcon(() -> select(0)));
+        back.setAlignmentX(0f);
+        back.setPreferredSize(new Dimension(200, 160));
+        back.setMaximumSize(new Dimension(Integer.MAX_VALUE, 160));
+        side.add(back);
 
-    static void addProject(Project p) {
-        try {
-            if (dbOn) p.id = Db.insertProject(p);
-            projects.add(p);
-            selectProject(p);
-        } catch (Exception e) {
-            msg("프로젝트를 저장하지 못했어요\n" + e.getMessage());
-        }
-    }
-
-    // 프로젝트 삭제: 그 프로젝트의 업무/팀원도 DB에서 함께 지워짐
-    static void deleteProject(Project p) {
-        try {
-            if (dbOn) Db.deleteProject(p);
-            projects.remove(p);
-            members.clear(); tasks.clear(); studentIds.clear(); roles.clear();
-            current = null;
-            if (!projects.isEmpty()) selectProject(projects.get(0)); else refreshViews();
-        } catch (Exception e) {
-            msg("프로젝트를 삭제하지 못했어요\n" + e.getMessage());
-        }
-    }
-
-    // DB 모드인데 프로젝트가 아직 없으면 안내하고 false
-    static boolean ready() {
-        if (dbOn && current == null) { msg("먼저 프로젝트를 추가해 주세요 (프로젝트 화면의 '프로젝트 추가')"); return false; }
-        return true;
-    }
-
-    // 창이 뜬 뒤 한 번 호출: DB 연결 실패 / 프로젝트 없음 안내
-    static void startupNotice() {
-        if (!dbOn) msg("DB에 연결하지 못했어요. 화면에 표시할 데이터가 없습니다.\n\n이유: " + dbError);
-        else if (projects.isEmpty()) { msg("DB에 프로젝트가 아직 없어요. 첫 프로젝트를 추가해 주세요."); ProjectPanel.addProjectDialog(null); }
-    }
-    static List<Event> on(LocalDate d) {
-        List<Event> r = new ArrayList<>();
-        for (Event e : events) if (e.date.equals(d)) r.add(e);
-        r.sort(Comparator.comparing(e -> e.start));
-        return r;
-    }
-    static JButton btn(String s, ActionListener a) { return new Store.UI.RoundButton(s, a, Store.UI.PRIMARY, Store.UI.PRIMARY_H, Color.WHITE, null); }
-    static JButton danger(String s, ActionListener a) { return new Store.UI.RoundButton(s, a, Store.UI.DANGER, Store.UI.DANGER_H, Color.WHITE, null); }
-    static JButton cell(String s, ActionListener a) { return new Store.UI.RoundButton(s, a, Color.WHITE, Store.UI.TODAY, Store.UI.TEXT, Store.UI.LINE); }
-    static void msg(String s) { JOptionPane.showMessageDialog(null, s); }
-    
- // 업무 완료 비율 계산
-    static int percent(long done, long total) {
-        if (total == 0) return 0;
-        return (int) (done * 100 / total);
-    }
-
-    // ===== 데이터 모델 (나중에 DB 테이블로 바뀔 부분) =====
-    static class Task {
-        String title, assignee; LocalDate due; int status, id;
-
-        // 업무별 채팅 기록
-        List<String> chat = new CopyOnWriteArrayList<>();
-
-        Task(String t, String a, LocalDate d) {
-            title = t;
-            assignee = a;
-            due = d;
+        for (int i = 0; i < names.length; i++) {
+            int idx = i;
+            center.add(page(names[i], pages[i]), names[i]);
+            navs[i] = new SideButton(names[i], e -> select(idx));
+            side.add(navs[i]);
         }
 
-        public String toString() {
-            return title + " (" + assignee + ", ~"
-                + due.getMonthValue() + "/" + due.getDayOfMonth() + ")";
+        side.add(Box.createVerticalGlue());
+
+        add(side, BorderLayout.WEST);
+        add(center, BorderLayout.CENTER);
+
+        select(0);
+    }
+
+    // 화면 위쪽 큰 제목 + 아래 구분선
+    static JPanel page(String title, JPanel body) {
+        JPanel p = new JPanel(new BorderLayout());
+        p.setBackground(Store.UI.BG);
+
+        JLabel h = new JLabel(title);
+        h.setFont(h.getFont().deriveFont(Font.BOLD, 22f));
+        h.setForeground(Store.UI.TEXT);
+        h.setOpaque(true);
+        h.setBackground(Color.WHITE);
+
+        h.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(0, 0, 1, 0, Store.UI.LINE),
+                BorderFactory.createEmptyBorder(30, 34, 26, 34)
+        ));
+
+        p.add(h, BorderLayout.NORTH);
+        p.add(body, BorderLayout.CENTER);
+
+        return p;
+    }
+
+    void select(int i) {
+        cl.show(center, names[i]);
+
+        for (int j = 0; j < navs.length; j++) {
+            navs[j].on = j == i;
+            navs[j].repaint();
         }
     }
 
-    static class Event {
-        String title; LocalDate date; LocalTime start, end; List<String> people;
-        List<Integer> alerts = new ArrayList<>(); // D-day 알림: 며칠 전에 울릴지 (0 = 당일)
-        static String dday(long n) { return n == 0 ? "D-DAY" : "D-" + n; }
-        Event(String t, LocalDate d, LocalTime s, LocalTime e, List<String> p) { title = t; date = d; start = s; end = e; people = p; }
-        public String toString() {
-            StringBuilder a = new StringBuilder();
-            List<Integer> sorted = new ArrayList<>(alerts); sorted.sort(Comparator.reverseOrder());
-            for (int n : sorted) a.append(a.length() == 0 ? " [알림 " : ", ").append(dday(n));
-            if (a.length() > 0) a.append("]");
-            return start + "-" + end + " " + title + " (" + String.join(", ", people) + ")" + a;
-        }
-    }
-
-    // ===== 디자인 (색상, 둥근 버튼, 테이블 스타일) =====
-    static class UI {
-        static final Color PRIMARY = new Color(63, 81, 181), PRIMARY_H = new Color(48, 63, 159);
-        static final Color DARK = new Color(51, 54, 138), DARK_H = new Color(70, 74, 160);
-        static final Color BG = new Color(238, 238, 238);
-        static final Color DANGER = new Color(239, 68, 68), DANGER_H = new Color(220, 38, 38);
-        static final Color TEXT = new Color(35, 35, 45), LINE = new Color(228, 228, 232);
-        static final Color ZEBRA = new Color(248, 250, 252), TODAY = new Color(236, 238, 252);
-
-        static void table(JTable t) {
-            t.setRowHeight(70); t.setGridColor(LINE); t.setShowGrid(true); t.setFillsViewportHeight(true);
-            t.setSelectionBackground(new Color(226, 229, 250)); t.setSelectionForeground(TEXT);
-            JTableHeader h = t.getTableHeader(); h.setReorderingAllowed(false); h.setPreferredSize(new Dimension(0, 38));
-            h.setDefaultRenderer(new DefaultTableCellRenderer() {
-                public Component getTableCellRendererComponent(JTable tb, Object v, boolean sel, boolean foc, int r, int c) {
-                    super.getTableCellRendererComponent(tb, v, sel, foc, r, c);
-                    setBackground(DARK); setForeground(Color.WHITE); setFont(getFont().deriveFont(Font.BOLD));
-                    setHorizontalAlignment(CENTER); setBorder(BorderFactory.createMatteBorder(0, 0, 0, 1, DARK_H));
-                    return this;
+    public static void main(String[] args) {
+        SwingUtilities.invokeLater(() -> {
+            for (Object k : Collections.list(UIManager.getDefaults().keys())) {
+                if (UIManager.get(k) instanceof Font) {
+                    UIManager.put(k, new Font("맑은 고딕", Font.PLAIN, 14));
                 }
-            });
-            t.setDefaultRenderer(Object.class, new DefaultTableCellRenderer() {
-                public Component getTableCellRendererComponent(JTable tb, Object v, boolean sel, boolean foc, int r, int c) {
-                    super.getTableCellRendererComponent(tb, v, sel, false, r, c);
-                    LocalDate n = LocalDate.now();
-                    boolean today = tb.getColumnName(c).startsWith(n.getMonthValue() + "/" + n.getDayOfMonth() + " ");
-                    setVerticalAlignment(TOP); setHorizontalAlignment(c == 0 ? CENTER : LEFT);
-                    setBorder(BorderFactory.createEmptyBorder(8, 8, 6, 8));
-                    setFont(getFont().deriveFont(c == 0 ? Font.BOLD : Font.PLAIN));
-                    if (!sel) { setBackground(today ? TODAY : r % 2 == 0 ? Color.WHITE : ZEBRA); setForeground(TEXT); }
-                    return this;
-                }
-            });
-        }
-
-        static class RoundButton extends JButton {
-            Color bg, hover, line; boolean on, over;
-            RoundButton(String s, ActionListener a, Color bg, Color hover, Color fg, Color line) {
-                super(s); this.bg = bg; this.hover = hover; this.line = line;
-                if (a != null) addActionListener(a);
-                setForeground(fg); setContentAreaFilled(false); setBorderPainted(false); setFocusPainted(false); setOpaque(false);
-                setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-                setBorder(BorderFactory.createEmptyBorder(8, 16, 8, 16));
-                addMouseListener(new MouseAdapter() {
-                    public void mouseEntered(MouseEvent e) { over = true; repaint(); }
-                    public void mouseExited(MouseEvent e) { over = false; repaint(); }
-                });
             }
+
+            for (String k : new String[]{"Panel", "CheckBox", "OptionPane"}) {
+                UIManager.put(k + ".background", Color.WHITE);
+            }
+
+            Store.connectDb();
+            new Main().setVisible(true);
+            Store.Notifier.start();
+            Store.startupNotice();
+        });
+    }
+
+    // ===== 사이드바 컴포넌트 =====
+    static class SideButton extends JButton {
+        boolean on, over;
+
+        SideButton(String s, ActionListener a) {
+            super(s);
+            addActionListener(a);
+
+            setForeground(Color.WHITE);
+            setFont(getFont().deriveFont(15f));
+            setHorizontalAlignment(LEFT);
+            setContentAreaFilled(false);
+            setBorderPainted(false);
+            setFocusPainted(false);
+            setOpaque(false);
+            setBorder(BorderFactory.createEmptyBorder(0, 26, 0, 0));
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            setPreferredSize(new Dimension(200, 56));
+            setMaximumSize(new Dimension(Integer.MAX_VALUE, 56));
+            setAlignmentX(0f);
+
+            addMouseListener(new MouseAdapter() {
+                public void mouseEntered(MouseEvent e) {
+                    over = true;
+                    repaint();
+                }
+
+                public void mouseExited(MouseEvent e) {
+                    over = false;
+                    repaint();
+                }
+            });
+        }
+
+        protected void paintComponent(Graphics g) {
+            if (on || over) {
+                g.setColor(new Color(255, 255, 255, on ? 55 : 25));
+                g.fillRect(0, 0, getWidth(), getHeight());
+            }
+
+            super.paintComponent(g);
+        }
+    }
+
+    static class BackIcon extends JComponent {
+        BackIcon(Runnable r) {
+            setPreferredSize(new Dimension(70, 70));
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+
+            addMouseListener(new MouseAdapter() {
+                public void mouseClicked(MouseEvent e) {
+                    r.run();
+                }
+            });
+        }
+
+        protected void paintComponent(Graphics g0) {
+            Graphics2D g = (Graphics2D) g0.create();
+
+            g.setRenderingHint(
+                    RenderingHints.KEY_ANTIALIASING,
+                    RenderingHints.VALUE_ANTIALIAS_ON
+            );
+
+            g.setColor(Color.WHITE);
+            g.setStroke(new BasicStroke(
+                    3f,
+                    BasicStroke.CAP_ROUND,
+                    BasicStroke.JOIN_ROUND
+            ));
+
+            g.drawOval(2, 2, getWidth() - 5, getHeight() - 5);
+
+            int cx = getWidth() / 2;
+            int cy = getHeight() / 2;
+
+            g.drawLine(cx - 16, cy, cx + 16, cy);
+            g.drawLine(cx - 16, cy, cx - 5, cy - 11);
+            g.drawLine(cx - 16, cy, cx - 5, cy + 11);
+
+            g.dispose();
+        }
+    }
+
+    // ===== 홈 =====
+    static class HomePanel extends JPanel {
+        JPanel content = new JPanel();
+        JLabel projectName = new JLabel("프로젝트");
+        JLabel projectPeriod = new JLabel("");
+        JLabel projectDescription = new JLabel("");
+        JPanel metrics = new JPanel(new GridLayout(1, 4, 12, 0));
+        JPanel overdueList = new JPanel();
+        JPanel upcomingList = new JPanel();
+        JPanel todayList = new JPanel();
+
+        HomePanel() {
+            setLayout(new BorderLayout());
+            setBackground(Store.UI.BG);
+
+            content.setLayout(new BoxLayout(content, BoxLayout.Y_AXIS));
+            content.setBackground(Store.UI.BG);
+            content.setBorder(BorderFactory.createEmptyBorder(20, 24, 24, 24));
+
+            projectName.setFont(projectName.getFont().deriveFont(Font.BOLD, 21f));
+            projectName.setForeground(Store.UI.TEXT);
+            projectPeriod.setForeground(Color.GRAY);
+            projectDescription.setForeground(Color.GRAY);
+
+            JPanel projectCard = new JPanel();
+            projectCard.setLayout(new BoxLayout(projectCard, BoxLayout.Y_AXIS));
+            projectCard.setBackground(Color.WHITE);
+            projectCard.setBorder(homeCardBorder());
+
+            projectCard.add(projectName);
+            projectCard.add(Box.createVerticalStrut(8));
+            projectCard.add(projectPeriod);
+            projectCard.add(Box.createVerticalStrut(5));
+            projectCard.add(projectDescription);
+
+            metrics.setBackground(Store.UI.BG);
+
+            JPanel summaryCard = homeSection("업무 현황", metrics);
+
+            overdueList.setLayout(new BoxLayout(overdueList, BoxLayout.Y_AXIS));
+            upcomingList.setLayout(new BoxLayout(upcomingList, BoxLayout.Y_AXIS));
+            todayList.setLayout(new BoxLayout(todayList, BoxLayout.Y_AXIS));
+
+            JPanel taskRow = new JPanel(new GridLayout(1, 2, 12, 0));
+            taskRow.setBackground(Store.UI.BG);
+            taskRow.add(homeSection("미완료 업무", overdueList));
+            taskRow.add(homeSection("마감 예정 업무", upcomingList));
+
+            content.add(projectCard);
+            content.add(Box.createVerticalStrut(14));
+            content.add(summaryCard);
+            content.add(Box.createVerticalStrut(14));
+            content.add(taskRow);
+            content.add(Box.createVerticalStrut(14));
+            content.add(homeSection("오늘 일정", todayList));
+
+            JScrollPane scroll = new JScrollPane(content);
+            scroll.setBorder(null);
+            scroll.getVerticalScrollBar().setUnitIncrement(16);
+
+            add(scroll, BorderLayout.CENTER);
+
+            Store.listeners.add(this::refresh);
+            refresh();
+        }
+
+        static javax.swing.border.Border homeCardBorder() {
+            return BorderFactory.createCompoundBorder(
+                    BorderFactory.createLineBorder(Store.UI.LINE),
+                    BorderFactory.createEmptyBorder(16, 18, 16, 18)
+            );
+        }
+
+        static JPanel homeSection(String title, JComponent body) {
+            JPanel card = new JPanel(new BorderLayout(0, 12));
+            card.setBackground(Color.WHITE);
+            card.setBorder(homeCardBorder());
+
+            JLabel heading = new JLabel(title);
+            heading.setFont(heading.getFont().deriveFont(Font.BOLD, 15f));
+            heading.setForeground(Store.UI.TEXT);
+
+            card.add(heading, BorderLayout.NORTH);
+            card.add(body, BorderLayout.CENTER);
+
+            return card;
+        }
+
+        static JPanel metric(String title, String value, Color valueColor) {
+            JPanel card = new JPanel();
+            card.setLayout(new BoxLayout(card, BoxLayout.Y_AXIS));
+            card.setBackground(Color.WHITE);
+
+            card.setBorder(BorderFactory.createCompoundBorder(
+                    BorderFactory.createLineBorder(Store.UI.LINE),
+                    BorderFactory.createEmptyBorder(12, 14, 12, 14)
+            ));
+
+            JLabel name = new JLabel(title);
+            name.setForeground(Color.GRAY);
+            name.setFont(name.getFont().deriveFont(12f));
+
+            JLabel number = new JLabel(value);
+            number.setForeground(valueColor);
+            number.setFont(number.getFont().deriveFont(Font.BOLD, 23f));
+
+            card.add(name);
+            card.add(Box.createVerticalStrut(7));
+            card.add(number);
+
+            return card;
+        }
+
+        static boolean isOverdue(Store.Task task, LocalDate today) {
+            return task.status != 2
+                    && task.due != null
+                    && task.due.isBefore(today);
+        }
+
+        static String taskStatus(Store.Task task, LocalDate today) {
+            if (task.status == 2) return "완료";
+            if (isOverdue(task, today)) return "미완료";
+            if (task.status == 1) return "진행 중";
+            return "할 일";
+        }
+
+        static JLabel emptyLabel(String message) {
+            JLabel label = new JLabel(message);
+            label.setForeground(Color.GRAY);
+            label.setBorder(BorderFactory.createEmptyBorder(4, 0, 4, 0));
+            return label;
+        }
+
+        static String escape(String value) {
+            if (value == null) return "";
+            return value.replace("&", "&amp;")
+                    .replace("<", "&lt;")
+                    .replace(">", "&gt;");
+        }
+
+        void addTaskRows(JPanel target, List<Store.Task> tasks, LocalDate today) {
+            target.removeAll();
+
+            if (tasks.isEmpty()) {
+                target.add(emptyLabel("표시할 업무가 없습니다."));
+                return;
+            }
+
+            for (Store.Task task : tasks) {
+                String owner = task.assignee == null || task.assignee.isBlank()
+                        ? "미지정" : task.assignee;
+
+                String due = task.due == null
+                        ? "마감일 없음" : task.due.toString();
+
+                JLabel row = new JLabel(
+                        "<html><b>" + escape(task.title)
+                                + "</b>　<font color='gray'>"
+                                + escape(owner)
+                                + " · " + escape(due)
+                                + " · " + taskStatus(task, today)
+                                + "</font></html>"
+                );
+
+                row.setBorder(BorderFactory.createEmptyBorder(6, 0, 6, 0));
+                target.add(row);
+            }
+        }
+
+        void refresh() {
+            LocalDate today = LocalDate.now();
+
+            long total = Store.tasks.size();
+            long done = Store.tasks.stream()
+                    .filter(t -> t.status == 2).count();
+
+            long doing = Store.tasks.stream()
+                    .filter(t -> t.status == 1 && !isOverdue(t, today)).count();
+
+            long overdue = Store.tasks.stream()
+                    .filter(t -> isOverdue(t, today)).count();
+
+            if (Store.current == null) {
+                projectName.setText("선택된 프로젝트가 없습니다.");
+                projectPeriod.setText("프로젝트를 등록하거나 선택해 주세요.");
+                projectDescription.setText("");
+            } else {
+                projectName.setText(Store.current.name);
+                projectPeriod.setText(
+                        "프로젝트 기간: " + Store.current.start
+                                + " ~ " + Store.current.end
+                );
+
+                projectDescription.setText(
+                        Store.current.description == null
+                                ? "" : Store.current.description
+                );
+            }
+
+            metrics.removeAll();
+
+            metrics.add(metric(
+                    "전체 진행률",
+                    Store.percent(done, total) + "%",
+                    Store.UI.PRIMARY
+            ));
+
+            metrics.add(metric("진행 중", doing + "건", Store.UI.TEXT));
+            metrics.add(metric("완료", done + "건", new Color(46, 160, 67)));
+            metrics.add(metric("미완료", overdue + "건", new Color(200, 65, 65)));
+
+            List<Store.Task> overdueTasks = new ArrayList<>();
+            List<Store.Task> upcomingTasks = new ArrayList<>();
+
+            for (Store.Task task : Store.tasks) {
+                if (isOverdue(task, today)) {
+                    overdueTasks.add(task);
+                } else if (task.status != 2 && task.due != null) {
+                    upcomingTasks.add(task);
+                }
+            }
+
+            overdueTasks.sort(Comparator.comparing(t -> t.due));
+            upcomingTasks.sort(Comparator.comparing(t -> t.due));
+
+            addTaskRows(overdueList, overdueTasks, today);
+
+            addTaskRows(
+                    upcomingList,
+                    upcomingTasks.subList(
+                            0,
+                            Math.min(5, upcomingTasks.size())
+                    ),
+                    today
+            );
+
+            todayList.removeAll();
+
+            List<Store.Event> todaysEvents = Store.on(today);
+
+            if (todaysEvents.isEmpty()) {
+                todayList.add(emptyLabel("오늘 예정된 일정이 없습니다."));
+            } else {
+                for (Store.Event event : todaysEvents) {
+                    todayList.add(emptyLabel(
+                            event.start + "  " + event.title
+                                    + " (" + String.join(", ", event.people) + ")"
+                    ));
+                }
+            }
+
+            metrics.revalidate();
+            metrics.repaint();
+
+            overdueList.revalidate();
+            overdueList.repaint();
+
+            upcomingList.revalidate();
+            upcomingList.repaint();
+
+            todayList.revalidate();
+            todayList.repaint();
+
+            content.revalidate();
+            content.repaint();
+        }
+    }
+
+    // ===== 챗봇 =====
+    static class ChatbotPanel extends JPanel {
+        JPanel list = new JPanel();
+        JScrollPane sp;
+        JTextField input = new JTextField();
+
+        ChatbotPanel() {
+            setLayout(new BorderLayout());
+            setBackground(Store.UI.BG);
+
+            list.setLayout(new BoxLayout(list, BoxLayout.Y_AXIS));
+            list.setOpaque(false);
+
+            JPanel wrap = new JPanel(new BorderLayout());
+            wrap.setBackground(Store.UI.BG);
+            wrap.add(list, BorderLayout.NORTH);
+
+            sp = new JScrollPane(wrap);
+            sp.setBorder(null);
+            sp.getVerticalScrollBar().setUnitIncrement(16);
+
+            // ===== 빠른 질문 버튼 =====
+            JPanel quickPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 10));
+            quickPanel.setBackground(Color.WHITE);
+            quickPanel.setBorder(BorderFactory.createMatteBorder(
+                    0, 0, 1, 0, Store.UI.LINE
+            ));
+
+            JButton statusBtn = Store.btn(
+                    "프로젝트 및 현황 업무 조회",
+                    e -> ask("프로젝트 및 현황 업무 조회")
+            );
+
+            JButton distributionBtn = Store.btn(
+                    "신규 업무 분배 제안",
+                    e -> ask("신규 업무 분배 제안")
+            );
+
+            JButton questionBtn = Store.btn(
+                    "프로젝트 예상 질문 생성",
+                    e -> ask("프로젝트 발표 예상 질문 생성")
+            );
+
+            quickPanel.add(statusBtn);
+            quickPanel.add(distributionBtn);
+            quickPanel.add(questionBtn);
+
+            // ===== 입력창 =====
+            input.setBorder(BorderFactory.createCompoundBorder(
+                    BorderFactory.createLineBorder(Store.UI.LINE),
+                    BorderFactory.createEmptyBorder(8, 12, 8, 12)
+            ));
+
+            ActionListener send = e -> {
+                String q = input.getText().trim();
+
+                if (!q.isEmpty()) {
+                    input.setText("");
+                    ask(q);
+                }
+            };
+
+            input.addActionListener(send);
+
+            JPanel bar = new JPanel(new BorderLayout(10, 0));
+            bar.setBackground(Color.WHITE);
+
+            bar.setBorder(BorderFactory.createCompoundBorder(
+                    BorderFactory.createMatteBorder(1, 0, 0, 0, Store.UI.LINE),
+                    BorderFactory.createEmptyBorder(14, 20, 14, 20)
+            ));
+
+            bar.add(input, BorderLayout.CENTER);
+            bar.add(Store.btn("전송", send), BorderLayout.EAST);
+
+            add(quickPanel, BorderLayout.NORTH);
+            add(sp, BorderLayout.CENTER);
+            add(bar, BorderLayout.SOUTH);
+
+            bubble(
+                    "안녕하세요! 업무나 일정에 대해 궁금한 걸 물어보세요.",
+                    false
+            );
+        }
+
+        // 질문 처리: 백그라운드 스레드에서 답변 생성
+        void ask(String q) {
+            bubble(q, true);
+
+            new SwingWorker<String, Void>() {
+                protected String doInBackground() {
+                    return reply(q);
+                }
+
+                protected void done() {
+                    try {
+                        bubble(get(), false);
+                    } catch (Exception ex) {
+                        bubble("오류가 발생했어요.", false);
+                    }
+                }
+            }.execute();
+        }
+
+        // AI 답변 연결
+        String reply(String q) {
+            return AiAssistant.answer(q);
+        }
+
+        // 채팅 말풍선
+        void bubble(String text, boolean mine) {
+            String html = text.replace("&", "&amp;")
+                    .replace("<", "&lt;")
+                    .replace(">", "&gt;")
+                    .replace("\n", "<br>");
+
+            JLabel l = new JLabel(
+                    "<html>"
+                            + (text.length() > 28 || text.contains("\n")
+                            ? "<div style='width:340px'>"
+                            : "<div>")
+                            + html
+                            + "</div></html>"
+            );
+
+            l.setForeground(mine ? Color.WHITE : Store.UI.TEXT);
+
+            JPanel b = new JPanel(new BorderLayout()) {
+                protected void paintComponent(Graphics g0) {
+                    Graphics2D g = (Graphics2D) g0.create();
+
+                    g.setRenderingHint(
+                            RenderingHints.KEY_ANTIALIASING,
+                            RenderingHints.VALUE_ANTIALIAS_ON
+                    );
+
+                    g.setColor(mine ? Store.UI.PRIMARY : Color.WHITE);
+                    g.fillRoundRect(
+                            0, 0, getWidth() - 1, getHeight() - 1,
+                            18, 18
+                    );
+
+                    g.dispose();
+                }
+            };
+
+            b.setOpaque(false);
+            b.setBorder(BorderFactory.createEmptyBorder(10, 14, 10, 14));
+            b.add(l);
+
+            JPanel row = new JPanel(new BorderLayout()) {
+                public Dimension getMaximumSize() {
+                    return new Dimension(
+                            Integer.MAX_VALUE,
+                            getPreferredSize().height
+                    );
+                }
+            };
+
+            row.setOpaque(false);
+            row.setBorder(BorderFactory.createEmptyBorder(6, 20, 6, 20));
+
+            row.add(b, mine ? BorderLayout.EAST : BorderLayout.WEST);
+
+            list.add(row);
+            list.revalidate();
+            list.repaint();
+
+            SwingUtilities.invokeLater(() ->
+                    sp.getVerticalScrollBar().setValue(
+                            sp.getVerticalScrollBar().getMaximum()
+                    )
+            );
+        }
+
+        // 홈 화면 아래 AI 질문 입력줄
+        static JPanel askBar(java.util.function.Consumer<String> onAsk) {
+            JTextField f = new JTextField();
+
+            f.setBorder(BorderFactory.createCompoundBorder(
+                    BorderFactory.createLineBorder(Store.UI.LINE),
+                    BorderFactory.createEmptyBorder(8, 12, 8, 12)
+            ));
+
+            ActionListener go = e -> {
+                String q = f.getText().trim();
+
+                if (!q.isEmpty()) {
+                    f.setText("");
+                    onAsk.accept(q);
+                }
+            };
+
+            f.addActionListener(go);
+
+            JLabel lb = new JLabel("AI에게 물어보기");
+            lb.setFont(lb.getFont().deriveFont(Font.BOLD));
+            lb.setForeground(Store.UI.PRIMARY);
+
+            JPanel p = new JPanel(new BorderLayout(10, 0));
+            p.setBackground(Color.WHITE);
+
+            p.setBorder(BorderFactory.createCompoundBorder(
+                    BorderFactory.createMatteBorder(1, 0, 0, 0, Store.UI.LINE),
+                    BorderFactory.createEmptyBorder(14, 20, 14, 20)
+            ));
+
+            p.add(lb, BorderLayout.WEST);
+            p.add(f, BorderLayout.CENTER);
+            p.add(Store.btn("질문", go), BorderLayout.EAST);
+
+            return p;
+        }
+    }
+
+    // ===== 진행률 (프로젝트 전체 + 팀원별 완료 비율) =====
+    static class ProgressPanel extends JPanel {
+        JPanel summary = new JPanel(new BorderLayout(0, 8));
+        JPanel rows = new JPanel();
+
+        ProgressPanel() {
+            setLayout(new BorderLayout(0, 12));
+            setBorder(BorderFactory.createEmptyBorder(16, 20, 16, 20));
+
+            rows.setLayout(new BoxLayout(rows, BoxLayout.Y_AXIS));
+            summary.setBorder(card());
+
+            JPanel membersCard = new JPanel(new BorderLayout(0, 8));
+            membersCard.setBorder(card());
+
+            JLabel mh = new JLabel("팀원별 진행률");
+            mh.setFont(mh.getFont().deriveFont(Font.BOLD, 16f));
+
+            JPanel wrap = new JPanel(new BorderLayout());
+            wrap.add(rows, BorderLayout.NORTH);
+
+            JScrollPane sp = new JScrollPane(wrap);
+            sp.setBorder(null);
+
+            membersCard.add(mh, BorderLayout.NORTH);
+            membersCard.add(sp, BorderLayout.CENTER);
+
+            add(summary, BorderLayout.NORTH);
+            add(membersCard, BorderLayout.CENTER);
+
+            Store.listeners.add(this::refresh);
+            refresh();
+        }
+
+        static javax.swing.border.Border card() {
+            return BorderFactory.createCompoundBorder(
+                    BorderFactory.createLineBorder(Store.UI.LINE),
+                    BorderFactory.createEmptyBorder(16, 20, 16, 20)
+            );
+        }
+
+        // 담당자 이름
+        static String owner(Store.Task t) {
+            return t.assignee == null || t.assignee.isBlank()
+                    ? "(미지정)" : t.assignee;
+        }
+
+        void refresh() {
+            LocalDate today = LocalDate.now();
+
+            long total = Store.tasks.size();
+
+            long done = Store.tasks.stream()
+                    .filter(t -> t.status == 2).count();
+
+            long doing = Store.tasks.stream()
+                    .filter(t -> t.status == 1).count();
+
+            // 마감일이 없는 업무는 지연 업무 계산에서 제외
+            long late = Store.tasks.stream()
+                    .filter(t -> t.status != 2
+                            && t.due != null
+                            && t.due.isBefore(today))
+                    .count();
+
+            int pct = Store.percent(done, total);
+
+            // --- 전체 진행률 ---
+            summary.removeAll();
+
+            JLabel head = new JLabel(
+                    Store.current == null
+                            ? "전체 진행률"
+                            : Store.current.name + " · 전체 진행률"
+            );
+
+            head.setFont(head.getFont().deriveFont(Font.BOLD, 16f));
+
+            JLabel big = new JLabel(pct + "%");
+            big.setFont(big.getFont().deriveFont(Font.BOLD, 30f));
+            big.setForeground(Store.UI.PRIMARY);
+
+            JPanel top = new JPanel(new BorderLayout());
+            top.add(head, BorderLayout.WEST);
+            top.add(big, BorderLayout.EAST);
+
+            JLabel info = new JLabel(
+                    total == 0
+                            ? "아직 등록된 업무가 없어요"
+                            : "완료 " + done + " / 전체 " + total
+                            + "    (진행 중 " + doing + ", 지연 " + late + ")"
+            );
+
+            summary.add(top, BorderLayout.NORTH);
+            summary.add(new Bar(pct / 100.0, 18), BorderLayout.CENTER);
+            summary.add(info, BorderLayout.SOUTH);
+
+            // --- 팀원별 진행률 ---
+            rows.removeAll();
+
+            List<String> names = new ArrayList<>(Store.members);
+
+            for (Store.Task t : Store.tasks) {
+                if (!names.contains(owner(t))) {
+                    names.add(owner(t));
+                }
+            }
+
+            if (names.isEmpty()) {
+                rows.add(new JLabel("팀원이 없어요"));
+            }
+
+            for (String n : names) {
+                rows.add(memberRow(n));
+            }
+
+            revalidate();
+            repaint();
+        }
+
+        JPanel memberRow(String name) {
+            long mine = Store.tasks.stream()
+                    .filter(t -> name.equals(owner(t))).count();
+
+            long done = Store.tasks.stream()
+                    .filter(t -> name.equals(owner(t)) && t.status == 2)
+                    .count();
+
+            int pct = Store.percent(done, mine);
+
+            String role = Store.roles.get(name);
+
+            JLabel nm = new JLabel(
+                    role == null
+                            ? name
+                            : "<html>" + name
+                            + " <font color='gray'>" + role + "</font></html>"
+            );
+
+            nm.setPreferredSize(new Dimension(150, 24));
+
+            JLabel cnt = new JLabel(
+                    mine == 0
+                            ? "업무 없음"
+                            : done + "/" + mine + " · " + pct + "%",
+                    SwingConstants.RIGHT
+            );
+
+            cnt.setPreferredSize(new Dimension(110, 24));
+
+            JPanel r = new JPanel(new BorderLayout(12, 0));
+            r.setBorder(BorderFactory.createEmptyBorder(8, 0, 8, 0));
+            r.setMaximumSize(new Dimension(Integer.MAX_VALUE, 44));
+
+            r.add(nm, BorderLayout.WEST);
+            r.add(new Bar(pct / 100.0, 14), BorderLayout.CENTER);
+            r.add(cnt, BorderLayout.EAST);
+
+            return r;
+        }
+
+        // 둥근 진행바
+        static class Bar extends JComponent {
+            final double ratio;
+            final int h;
+
+            Bar(double ratio, int h) {
+                this.ratio = ratio;
+                this.h = h;
+                setPreferredSize(new Dimension(200, h + 4));
+            }
+
             protected void paintComponent(Graphics g0) {
                 Graphics2D g = (Graphics2D) g0.create();
-                g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                g.setColor(on ? Store.UI.PRIMARY : over ? hover : bg);
-                g.fillRoundRect(0, 0, getWidth() - 1, getHeight() - 1, 12, 12);
-                if (line != null) { g.setColor(line); g.drawRoundRect(0, 0, getWidth() - 1, getHeight() - 1, 12, 12); }
-                g.dispose();
-                super.paintComponent(g0);
-            }
-        }
-    }
 
-    // ===== 알림 push (마감/일정 임박 시 시스템 트레이 알림) =====
-    static class Notifier {
-        static Set<String> sent = ConcurrentHashMap.newKeySet();
-        static TrayIcon tray;
+                g.setRenderingHint(
+                        RenderingHints.KEY_ANTIALIASING,
+                        RenderingHints.VALUE_ANTIALIAS_ON
+                );
 
-        static void start() {
-            if (SystemTray.isSupported()) {
-                try {
-                    BufferedImage img = new BufferedImage(16, 16, BufferedImage.TYPE_INT_ARGB);
-                    Graphics2D g = img.createGraphics(); g.setColor(Store.UI.PRIMARY); g.fillRoundRect(0, 0, 16, 16, 6, 6); g.dispose();
-                    tray = new TrayIcon(img, "팀플 협업 툴");
-                    SystemTray.getSystemTray().add(tray);
-                } catch (Exception ignored) { }
-            }
-            Executors.newSingleThreadScheduledExecutor(r -> { Thread t = new Thread(r); t.setDaemon(true); return t; })
-                    .scheduleAtFixedRate(Notifier::check, 0, 30, TimeUnit.SECONDS);
-        }
+                int w = getWidth();
+                int y = (getHeight() - h) / 2;
 
-        static void check() {
-            LocalDateTime now = LocalDateTime.now();
-            for (Store.Task t : Store.tasks)
-                if (t.status != 2 && !t.due.isAfter(LocalDate.now().plusDays(1)))
-                    push("마감 임박", t.assignee + " - " + t.title + " (마감 " + t.due + ")", "t" + System.identityHashCode(t) + LocalDate.now());
-            for (Store.Event e : Store.events) {
-                LocalDateTime s = LocalDateTime.of(e.date, e.start);
-                if (s.isAfter(now) && s.isBefore(now.plusMinutes(30)))
-                    push("일정 곧 시작", e.title + " (" + e.start + ")", "e" + System.identityHashCode(e));
-            }
-            for (Store.Event e : Store.events)
-                for (int n : e.alerts) {
-                    LocalDateTime at = e.date.minusDays(n).atTime(9, 0); // 알림은 해당 날짜 오전 9시부터
-                    if (n == 0 && at.isAfter(LocalDateTime.of(e.date, e.start))) at = e.date.atStartOfDay();
-                    if (!now.isBefore(at) && now.isBefore(LocalDateTime.of(e.date, e.end)))
-                        alarm(Store.Event.dday(n), e.title + "\n" + e.date + " " + e.start + " ~ " + e.end, "d" + System.identityHashCode(e) + "_" + n);
+                g.setColor(new Color(228, 230, 244));
+                g.fillRoundRect(0, y, w, h, h, h);
+
+                int fw = (int) Math.round(w * ratio);
+
+                if (fw > 0) {
+                    g.setColor(
+                            ratio >= 1
+                                    ? new Color(46, 160, 67)
+                                    : Store.UI.PRIMARY
+                    );
+
+                    g.fillRoundRect(
+                            0, y, Math.max(fw, h), h, h, h
+                    );
                 }
-        }
 
-        // D-day 알람: 비프음 + 항상 위에 뜨는 알림 창 (+ 트레이 알림)
-        static void alarm(String dday, String msg, String key) {
-            if (!sent.add(key)) return;
-            if (tray != null) tray.displayMessage(dday + " 알림", msg.replace("\n", " "), TrayIcon.MessageType.WARNING);
-            Thread ring = new Thread(() -> {
-                for (int i = 0; i < 3; i++) { Toolkit.getDefaultToolkit().beep(); try { Thread.sleep(500); } catch (InterruptedException ignored) { } }
-            });
-            ring.setDaemon(true); ring.start();
-            SwingUtilities.invokeLater(() -> {
-                JDialog d = new JDialog((Frame) null, "D-day 알림", false);
-                d.setAlwaysOnTop(true);
-                JLabel big = new JLabel(dday, SwingConstants.CENTER); big.setFont(big.getFont().deriveFont(Font.BOLD, 34f)); big.setForeground(Store.UI.PRIMARY);
-                JLabel text = new JLabel("<html><center>" + msg.replace("\n", "<br>") + "</center></html>", SwingConstants.CENTER);
-                JPanel p = new JPanel(new BorderLayout(0, 12)); p.setBorder(BorderFactory.createEmptyBorder(24, 36, 20, 36));
-                JPanel bt = new JPanel(); bt.add(Store.btn("확인", e -> d.dispose()));
-                p.add(big, BorderLayout.NORTH); p.add(text, BorderLayout.CENTER); p.add(bt, BorderLayout.SOUTH);
-                d.setContentPane(p); d.pack(); d.setMinimumSize(new Dimension(340, 0));
-                d.setLocationRelativeTo(null); d.setVisible(true); d.toFront();
-            });
-        }
-
-        static void push(String title, String msg, String key) {
-            if (!sent.add(key)) return;
-            if (tray != null) tray.displayMessage(title, msg, TrayIcon.MessageType.INFO);
-            else SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(null, msg, title, JOptionPane.INFORMATION_MESSAGE));
+                g.dispose();
+            }
         }
     }
 }
