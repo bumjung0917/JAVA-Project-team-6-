@@ -1,4 +1,4 @@
-# 팀 프로젝트 협업 도구 (Team Project Collaboration Tool)
+# 팀 프로젝트 관리 프로그램
 
 대학생 팀 프로젝트를 위한 **업무 분담·일정 관리 데스크톱 앱**입니다. 칸반 보드로 업무를 나누고, 업무 카드별 채팅으로 소통하며, 캘린더와 D-day 알림으로 일정을 관리합니다. 팀 데이터를 읽는 **AI 챗봇**으로 프로젝트 현황 조회, 신규 업무 분배 제안, 발표 예상 질문 생성도 할 수 있습니다.
 
@@ -52,46 +52,4 @@ src/javaproject_06/
 ├── Main.java                # 메인 프레임, 홈 화면, 챗봇 화면, 진행률 화면
 ├── Store.java               # 화면용 데이터 보관, 공통 UI, 알림(Notifier)
 ├── ProjectPanel.java        # 칸반 보드 + 인수인계 + 프로젝트 관리 + 업무 카드 채팅 화면
-├── TeamPanel.java           # 팀원 추가·수정·삭제 + 주간 일정표
-├── CalendarPanel.java       # 연간/월간 캘린더 + 일정 추가·삭제
-├── CalendarFileManager.java # 캘린더 일정 파일 저장/불러오기
-├── ChatFileManager.java     # 업무 카드별 채팅 기록 파일 저장/불러오기
-├── AiAssistant.java         # 챗봇 처리 (현황 조회, 업무 분배, 예상 질문, 일반 질문)
-├── LlmClient.java           # LLM API 호출 (HTTP, JSON 직접 처리)
-├── DBConnection.java        # MySQL 연결
-└── DB.java                  # SQL 읽기/쓰기 (project, team_member, task)
-```
-
-실행 중 아래 파일/폴더가 실행 위치에 자동 생성됩니다.
-
-```text
-calendar_events.dat   # 캘린더 일정
-chat/task_{업무ID}.txt # 업무 카드별 채팅 기록 (Base64로 인코딩하여 저장)
-```
-
-## 실행 방법
-
-1. **MySQL 준비** : `team_project` 데이터베이스에 `project`, `team_member`, `task` 테이블을 만듭니다.
-2. **환경변수 설정** (코드에 비밀번호·키를 쓰지 않습니다)
-   - `DB_PASSWORD` : MySQL root 비밀번호
-   - `SUNMOON_API_KEY` : 학교 LLM API 키 (없어도 앱은 실행되며, 챗봇의 AI 기능을 쓸 때만 설정 안내가 나옵니다)
-3. **MySQL JDBC 드라이버**(mysql-connector-j)를 클래스패스에 추가합니다.
-4. `javaproject_06.Main` 을 실행합니다.
-
-## 데이터 저장 방식
-
-| 데이터 | 저장 위치 |
-| --- | --- |
-| 프로젝트, 팀원, 업무 | MySQL (`project`, `team_member`, `task`) |
-| 캘린더 일정 | 로컬 파일 `calendar_events.dat` |
-| 업무 카드 채팅 | 로컬 폴더 `chat/` |
-| 인수인계 이력 | 메모리 (앱을 닫으면 사라짐) |
-
-## 참고
-
-- 인수인계 이력은 아직 DB 테이블이 없어 **메모리에만 저장**됩니다. 챗봇은 최근 5건까지 참고합니다.
-- 캘린더 일정은 프로젝트별로 나뉘지 않고 하나의 파일에 함께 저장됩니다.
-- 업무 카드 채팅은 업무 ID(`task_id`) 기준으로 저장되므로, 프로젝트를 삭제해도 `chat/` 폴더의 파일은 자동으로 지워지지 않습니다.
-- DB 연결에 실패하면 안내 메시지가 뜨고 빈 화면으로 실행됩니다.
-- 신규 업무 분배는 AI의 점수 분석 결과를 사용하므로, AI 응답 형식이 올바르지 않으면 "다시 시도해 달라"는 안내가 나올 수 있습니다.
-- AI 챗봇은 업무 분배 결과를 추천만 하며, 실제 담당자 변경은 프로젝트 화면에서 직접 해야 합니다.
+├── TeamPanel.java           # 팀원 추가·수정·삭제 + 주간
